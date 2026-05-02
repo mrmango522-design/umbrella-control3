@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能校園共享雨傘</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/knn-classifier"></script>
+
+    <style>
+        body { background-color: #f4f7f6; padding-bottom: 50px; font-family: 'Segoe UI', sans-serif; }
+        .header-section { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 25px 0; margin-bottom: 30px; }
+        .video-container { position: relative; background: #000; border-radius: 12px; overflow: hidden; width: 100%; aspect-ratio: 4/3; border: 4px solid #fff; box-shadow: 0 10px 20px rgba(0,0,0,0.1); }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        .flip-horizontal { transform: scaleX(-1); }
+        .debug-box { background: #2d3436; color: #55efc4; font-family: monospace; padding: 15px; border-radius: 8px; margin-top: 15px; font-size: 0.85rem; }
+        .train-btn { width: 100%; margin-bottom: 10px; height: 70px; font-weight: 600; border-radius: 10px; transition: all 0.2s; }
+        .train-btn:active:not(:disabled) { transform: scale(0.95); }
+        .mode-btn { height: 65px; font-size: 1.2rem; font-weight: bold; border-radius: 12px; }
+        .slot-card { border-radius: 15px; border: none; box-shadow: 0 5px 15px rgba(0,0,0,0.05); transition: all 0.3s; }
+        .slot-status { font-weight: bold; padding: 10px; border-radius: 8px; margin-bottom: 15px; font-size: 0.9rem; }
+        
+        .status-ok { background-color: #d4edda; color: #155724; }
+        .status-empty { background-color: #e9ecef; color: #6c757d; }
+        .status-bad { background-color: #f8d7da; color: #721c24; }
+        
+        .progress { height: 12px; border-radius: 6px; }
+        .active-row { background-color: #fff9db !important; }
+        .disabled-row { opacity: 0.3; }
+        .btn-locked { background-color: #e9ecef !important; color: #6c757d !important; border-color: #ced4da !important; cursor: not-allowed; }
+        
+        /* 倒數計時特效 */
+        #statusIndicator.countdown-text { font-size: 1.5rem; color: #ffeb3b !important; font-weight: 900; animation: blink 1s infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+    <div class="header-section text-center shadow">
+        <h1 class="fw-bold">☔ 智能校園共享雨傘</h1>
+        <button id="connectSerialBtn" class="btn btn-warning btn-lg text-dark fw-bold px-5 mt-2">🔗 連接 Micro:bit</button>
+        <div id="serialStatus" class="mt-2 opacity-75">串列埠未連接</div>
+    </div>
+
+    <div class="container">
+        <div class="row">
+            <div class="col-lg-5 mb-4">
+                <div class="card p-3 shadow-sm border-0 text-center">
+                    <div class="video-container mb-3">
+                        <video id="webcam" autoplay playsinline muted></video>
+                    </div>
+                    <button id="flipBtn" class="btn btn-light w-100 border mb-3">🔄 翻轉鏡頭畫面</button>
+                    <div class="debug-box text-start">
+                        <div>📡 狀態：<span id="statusIndicator" class="text-warning">待機模式</span></div>
+                        <div>📤 最後發送：<span id="lastSent" class="text-white">---</span></div>
+                        <div>📥 最後接收：<span id="lastReceived" class="text-white">---</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-7">
+                <div class="card p-4 shadow-sm border-0 h-100">
+                    <h5 class="fw-bold mb-3">🤖 AI 訓練與辨認控制 (上限 100 張)</h5>
+                    <div class="row g-2 mb-3">
+                        <div class="col-4"><button id="btn-train-0" class="btn btn-outline-primary train-btn" onmousedown="startTraining(0)" onmouseup="stopTraining()" onmouseleave="stopTraining()">學習 Class 1<br>同學 A</button></div>
+                        <div class="col-4"><button id="btn-train-1" class="btn btn-outline-primary train-btn" onmousedown="startTraining(1)" onmouseup="stopTraining()" onmouseleave="stopTraining()">學習 Class 2<br>同學 B</button></div>
+                        <div class="col-4"><button id="btn-train-2" class="btn btn-outline-secondary train-btn" onmousedown="startTraining(2)" onmouseup="stopTraining()" onmouseleave="stopTraining()">學習 Class 3<br>背景</button></div>
+                        <div class="col-4"><button id="btn-train-3" class="btn btn-outline-success train-btn" onmousedown="startTraining(3)" onmouseup="stopTraining()" onmouseleave="stopTraining()">學習 Class 4<br>好傘</button></div>
+                        <div class="col-4"><button id="btn-train-4" class="btn btn-outline-danger train-btn" onmousedown="startTraining(4)" onmouseup="stopTraining()" onmouseleave="stopTraining()">學習 Class 5<br>壞傘</button></div>
+                        <div class="col-4"><button id="btn-train-5" class="btn btn-outline-secondary train-btn" onmousedown="startTraining(5)" onmouseup="stopTraining()" onmouseleave="stopTraining()">學習 Class 6<br>背景</button></div>
+                    </div>
+
+                    <table class="table table-hover align-middle">
+                        <thead><tr><th>辨認對象</th><th width="45%">相似度</th><th>樣本數</th></tr></thead>
+                        <tbody id="statsBody"></tbody>
+                    </table>
+
+                    <div class="row g-2 mt-auto">
+                        <div class="col-4"><button id="btnBorrow" class="btn btn-success w-100 mode-btn shadow-sm">我想借傘</button></div>
+                        <div class="col-4"><button id="btnReturn" class="btn btn-info w-100 mode-btn text-white shadow-sm">我想還傘</button></div>
+                        <div class="col-4"><button id="btnStop" class="btn btn-danger w-100 mode-btn shadow-sm">停止辨認</button></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <h4 class="mt-5 mb-4 fw-bold">📍 雨傘存取位置狀態</h4>
+        <div class="row g-4">
+            <script>
+                for(let i=1; i<=4; i++) {
+                    document.write(`
+                    <div class="col-md-3 col-6">
+                        <div id="card${i}" class="card slot-card p-4 text-center">
+                            <h5 class="fw-bold text-muted">位置 ${i}</h5>
+                            <div class="slot-status status-ok" id="status${i}">✅ 有雨傘</div>
+                            <div class="d-grid gap-2">
+                                <button class="btn btn-primary btn-sm rounded-pill" onclick="sendSerial('O${i}')">手動開啟</button>
+                                <button class="btn btn-outline-danger btn-sm rounded-pill" onclick="sendSerial('C${i}')">手動關閉</button>
+                            </div>
+                        </div>
+                    </div>
+                    `);
+                }
+            </script>
+        </div>
+    </div>
+
+    <script>
+        let net, classifier, webcam, port, writer, reader;
+        let isTraining = false;
+        let trainingTimer, countdownTimer;
+        let currentMode = 'idle'; // 'idle', 'borrow', 'return', 'processing', 'countdown'
+        const MAX_TRAIN_COUNT = 100; 
+
+        const classes = [
+            { id: 0, name: "Class 1 (同學A)", short: "同學 A", count: 0, code: "R1" },
+            { id: 1, name: "Class 2 (同學B)", short: "同學 B", count: 0, code: "R2" },
+            { id: 2, name: "Class 3 (背景)", short: "背景", count: 0, code: null },
+            { id: 3, name: "Class 4 (好傘)", short: "好傘", count: 0, code: "R4" },
+            { id: 4, name: "Class 5 (壞傘)", short: "壞傘", count: 0, code: "R5" },
+            { id: 5, name: "Class 6 (背景)", short: "背景", count: 0, code: null }
+        ];
+
+        async function init() {
+            net = await mobilenet.load();
+            classifier = knnClassifier.create();
+            webcam = await tf.data.webcam(document.getElementById('webcam'));
+            renderTable();
+            runDetection();
+        }
+
+        // 倒數計時函數
+        function startCountdown(targetMode) {
+            currentMode = 'countdown';
+            let seconds = 3;
+            const el = document.getElementById('statusIndicator');
+            el.classList.add('countdown-text');
+            
+            clearInterval(countdownTimer);
+            countdownTimer = setInterval(() => {
+                el.innerText = `⏳ 準備中... ${seconds}`;
+                if (seconds <= 0) {
+                    clearInterval(countdownTimer);
+                    el.classList.remove('countdown-text');
+                    currentMode = targetMode;
+                    if (targetMode === 'borrow') {
+                        updateUI('借傘辨認中 (1-3)', 'text-success');
+                        highlightRows([0, 1, 2]);
+                    } else {
+                        updateUI('還傘辨認中 (4-6)', 'text-info');
+                        highlightRows([3, 4, 5]);
+                    }
+                }
+                seconds--;
+            }, 1000);
+        }
+
+        async function runDetection() {
+            while (true) {
+                if ((currentMode === 'borrow' || currentMode === 'return') && classifier.getNumClasses() > 0) {
+                    const img = await webcam.capture();
+                    const activation = net.infer(img, 'conv_preds');
+                    const result = await classifier.predictClass(activation);
+                    updateStats(result.confidences);
+                    
+                    let targetRange = (currentMode === 'borrow') ? [0, 1, 2] : [3, 4, 5];
+                    let bestId = -1; let maxVal = 0;
+                    targetRange.forEach(id => { if (result.confidences[id] > maxVal) { maxVal = result.confidences[id]; bestId = id; } });
+
+                    if (maxVal > 0.9 && bestId !== -1 && classes[bestId].code) {
+                        currentMode = 'processing';
+                        updateUI('⏳ 等待確認中...', 'text-warning');
+                        
+                        setTimeout(() => {
+                            alert(`✅ 辨認成功！\n\n結果：${classes[bestId].name}\n\n按下確定後執行指令。`);
+                            sendSerial(classes[bestId].code);
+                            stopDetection();
+                        }, 100);
+                    }
+                    img.dispose();
+                } else if (currentMode === 'idle') {
+                    clearStatsDisplay();
+                }
+                await tf.nextFrame();
+            }
+        }
+
+        // 按鈕點擊事件：改為觸發倒數
+        document.getElementById('btnBorrow').onclick = () => startCountdown('borrow');
+        document.getElementById('btnReturn').onclick = () => startCountdown('return');
+        document.getElementById('btnStop').onclick = () => {
+            clearInterval(countdownTimer);
+            stopDetection();
+        };
+
+        function stopDetection() { 
+            currentMode = 'idle'; 
+            updateUI('待機模式', 'text-warning'); 
+            document.getElementById('statusIndicator').classList.remove('countdown-text');
+            highlightRows([]); 
+        }
+
+        // --- 其餘基礎功能 ---
+        async function captureAndTrain(id) {
+            if (classes[id].count >= MAX_TRAIN_COUNT) return;
+            const img = await webcam.capture();
+            classifier.addExample(net.infer(img, 'conv_preds'), id);
+            classes[id].count++;
+            document.getElementById(`count-${id}`).innerText = classes[id].count;
+            if (classes[id].count >= MAX_TRAIN_COUNT) lockButton(id);
+            img.dispose();
+        }
+        function startTraining(id) {
+            if (classes[id].count >= MAX_TRAIN_COUNT) return;
+            isTraining = true;
+            captureAndTrain(id);
+            trainingTimer = setInterval(() => {
+                if (classes[id].count >= MAX_TRAIN_COUNT) { stopTraining(); return; }
+                captureAndTrain(id);
+            }, 100);
+        }
+        function stopTraining() { isTraining = false; clearInterval(trainingTimer); }
+        function lockButton(id) {
+            const btn = document.getElementById(`btn-train-${id}`);
+            btn.disabled = true;
+            btn.className = "btn btn-locked train-btn";
+            btn.innerHTML = `🔒 已鎖定<br><small>${classes[id].short}</small>`;
+        }
+        function updateUmbrellaStatus(command) {
+            const cmd = command.trim();
+            document.getElementById('lastReceived').innerText = cmd;
+            let match = cmd.match(/^(Out|Good|Bad)([1-4])$/);
+            if (match) {
+                const type = match[1], index = match[2];
+                const statusEl = document.getElementById(`status${index}`);
+                if (type === "Out") { statusEl.innerText = "⚪ 無雨傘"; statusEl.className = "slot-status status-empty"; }
+                else if (type === "Good") { statusEl.innerText = "✅ 有雨傘"; statusEl.className = "slot-status status-ok"; }
+                else if (type === "Bad") { statusEl.innerText = "❌ 雨傘損壞"; statusEl.className = "slot-status status-bad"; }
+            }
+        }
+        async function readSerial() {
+            const textDecoder = new TextDecoderStream();
+            port.readable.pipeTo(textDecoder.writable);
+            reader = textDecoder.readable.getReader();
+            try {
+                let buffer = "";
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += value;
+                    if (buffer.includes("\n")) {
+                        let lines = buffer.split("\n");
+                        buffer = lines.pop(); 
+                        lines.forEach(line => updateUmbrellaStatus(line));
+                    }
+                }
+            } catch (error) { console.error(error); }
+        }
+        document.getElementById('connectSerialBtn').onclick = async () => {
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 });
+                const encoder = new TextEncoderStream();
+                encoder.readable.pipeTo(port.writable);
+                writer = encoder.writable.getWriter();
+                readSerial();
+                document.getElementById('serialStatus').innerText = "✅ 已連接 Micro:bit";
+            } catch (e) {}
+        };
+        async function sendSerial(msg) { if (writer) { await writer.write(msg + "\n"); document.getElementById('lastSent').innerText = msg; } }
+        function updateUI(msg, color) { const el = document.getElementById('statusIndicator'); el.innerText = msg; el.className = color; }
+        function highlightRows(activeIds) { classes.forEach(c => { const row = document.getElementById(`row-${c.id}`); if (activeIds.length === 0) row.classList.remove('active-row', 'disabled-row'); else if (activeIds.includes(c.id)) { row.classList.add('active-row'); row.classList.remove('disabled-row'); } else { row.classList.add('disabled-row'); row.classList.remove('active-row'); } }); }
+        function renderTable() { const tbody = document.getElementById('statsBody'); classes.forEach(c => { tbody.innerHTML += `<tr id="row-${c.id}"><td><strong>${c.name}</strong></td><td><div class="progress mb-1"><div class="progress-bar bg-primary" id="bar-${c.id}" style="width:0%"></div></div><small class="text-muted" id="val-${c.id}">0%</small></td><td id="count-${c.id}">0</td></tr>`; }); }
+        function updateStats(confidences) { classes.forEach(c => { const conf = (confidences[c.id] || 0) * 100; document.getElementById(`bar-${c.id}`).style.width = conf + '%'; document.getElementById(`val-${c.id}`).innerText = conf.toFixed(0) + '%'; }); }
+        function clearStatsDisplay() { classes.forEach(c => { document.getElementById(`bar-${c.id}`).style.width = '0%'; document.getElementById(`val-${c.id}`).innerText = '0%'; }); }
+        document.getElementById('flipBtn').onclick = () => document.getElementById('webcam').classList.toggle('flip-horizontal');
+        init();
+    </script>
+</body>
+</html>
